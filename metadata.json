@@ -1,0 +1,6 @@
+{
+  "name": "Clean App",
+  "description": "A clean, modern React web application starter ready for development.",
+  "permissions": [],
+  "capabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
