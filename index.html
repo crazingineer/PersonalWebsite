@@ -2,6 +2,33 @@
 <html lang="en" class="scroll-smooth">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      (function () {
+        try {
+          var wDesc = Object.getOwnPropertyDescriptor(window, 'fetch');
+          var pDesc = typeof Window !== 'undefined' && Window.prototype
+            ? Object.getOwnPropertyDescriptor(Window.prototype, 'fetch')
+            : undefined;
+          if (wDesc && !wDesc.writable && !wDesc.set && wDesc.configurable) {
+            var current = window.fetch;
+            Object.defineProperty(window, 'fetch', {
+              configurable: true,
+              enumerable: true,
+              get: function () { return current; },
+              set: function (fn) { current = fn; }
+            });
+          } else if (!wDesc && pDesc && !pDesc.writable && !pDesc.set) {
+            var protoCurrent = window.fetch;
+            Object.defineProperty(window, 'fetch', {
+              configurable: true,
+              enumerable: true,
+              get: function () { return protoCurrent; },
+              set: function (fn) { protoCurrent = fn; }
+            });
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%230f111a'/><text x='50%' y='55%' dominant-baseline='middle' text-anchor='middle' font-family='Arial Black' font-size='56' fill='%2306b6d4'>SY</text></svg>" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Shubham Yadav | Power Platform Architect & AI Solutions Engineer</title>
