@@ -1,0 +1,222 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{geometry}
+\geometry{margin=1in}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows, positioning, fit, backgrounds}
+\usepackage{hyperref}
+\usepackage{titlesec}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{graphicx}
+
+% Colors
+\definecolor{primary}{RGB}{0, 51, 102}
+\definecolor{secondary}{RGB}{102, 102, 102}
+\definecolor{codebg}{RGB}{245, 245, 245}
+
+% Code Listing Style
+\lstset{
+    backgroundcolor=\color{codebg},
+    basicstyle=\ttfamily\footnotesize,
+    breaklines=true,
+    captionpos=b,
+    commentstyle=\color{green!60!black},
+    keywordstyle=\color{blue},
+    stringstyle=\color{red},
+    frame=single,
+    rulecolor=\color{gray!40},
+    showstringspaces=false
+}
+
+% Formatting
+\titleformat{\section}{\color{primary}\Large\bfseries}{\thesection}{1em}{}[\vspace{-0.5em}\rule{\textwidth}{0.5pt}]
+\titleformat{\subsection}{\color{primary}\large\bfseries}{\thesubsection}{1em}{}
+\titleformat{\subsubsection}{\color{primary}\normalsize\bfseries}{\thesubsubsection}{1em}{}
+
+\title{\textbf{\Huge Technical Architecture \& Systems Design} \\ \vspace{0.5em} \Large Medical Review AI Integration \& Financial POCs}
+\author{Engineering Technical Specification}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+\noindent This document provides a deep-dive technical specification of the Power Platform and AI ecosystem. Part 1 details the core Medical Review pipeline, including Power Automate orchestrations, Databricks SQL execution layers, and AI Builder model integrations. Part 2 details an isolated, independent Proof of Concept leveraging AI Foundry for financial content understanding.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+\section*{Part 1: Core Medical Review Ecosystem}
+\addcontentsline{toc}{section}{Part 1: Core Medical Review Ecosystem}
+The platform operates as a decoupled microservices architecture utilizing Microsoft Power Platform as the orchestration layer, Databricks as the high-performance analytical data store, and AI Builder models for NLP-based evaluation. The system enforces strict state management and data integrity rules across all synchronous and asynchronous operations.
+
+\section{Component 1: Medical Review AI Orchestrator}
+\textbf{Purpose:} Ingests clinical data, routes it to an AI model for anomaly detection and risk assessment, and persists the unstructured output as structured relational data.
+
+\subsection{Data Extraction Layer}
+The flow initiates by executing a direct SQL statement against the Databricks warehouse. The query extracts raw clinical vitals and percentage change metrics from previous visits.
+\begin{lstlisting}[language=SQL, title=Databricks Extraction Query]
+SELECT 
+    record_id, participant_id, visit_date, type_of_visit,
+    height_in_cm, weight_in_kg, waist_circumference_in_cm, 
+    derived_bmi_in_kg_per_m2, systolic_bp_avg, diastolic_bp_avg, 
+    mean_arterial_bp, pct_change_height_from_prev_visit, 
+    pct_change_weight_from_prev_visit, 
+    pct_change_waist_circumference_from_prev_visit, 
+    pct_change_bmi_from_prev_visit, 
+    pct_change_systolic_bp_from_prev_visit, 
+    pct_change_diastolic_bp_from_prev_visit, 
+    pct_change_arterial_bp_from_prev_visit, row_status
+FROM iep_dev.fcranking_encur.vs_current_clinical_data
+WHERE row_status IN ('New', 'Changed')
+\end{lstlisting}
+
+\subsection{Data Routing \& Transformation}
+The resulting array is bifurcated using Power Automate \texttt{Query} (Filter Array) actions based on the \texttt{row\_status} flag.
+\begin{itemize}[label={--}]
+    \item \textbf{New Records:} Mapped to absolute physiological arrays.
+    \item \textbf{Changed Records:} Mapped to include percentage delta metrics (e.g., \texttt{pct\_change\_weight}, \texttt{pct\_change\_systolic\_bp}), replacing nulls with \texttt{'N/A'} via the \texttt{@coalesce()} expression.
+\end{itemize}
+
+\subsection{AI Model Integration (\texttt{aibuilderpredict\_customprompt})}
+The structured data is injected into a custom AI Builder prompt. The prompt is explicitly engineered to act as a Clinical Medical Reviewer, isolating outputs into two distinct JSON parameters:
+\begin{enumerate}
+    \item \texttt{dm\_query}: Focuses strictly on data quality (missing variables, physiological impossibilities).
+    \item \texttt{medical\_query}: Evaluates health risks based on absolute values and critical variance (e.g., Weight increase > 10\%, major BP shifts).
+\end{enumerate}
+The AI output is strictly validated against a predefined JSON schema utilizing the \texttt{ParseJson} action, ensuring deterministic downstream handling.
+
+\subsection{Database Persistence \& Strict Constraints}
+Following the AI evaluation, the orchestration interfaces with Azure SQL. 
+\newline\newline
+\textbf{CRITICAL ARCHITECTURE CONSTRAINT:} 
+The data persistence layer operates under an absolute, immutable rule: \textbf{The system absolutely does not create a new record if it doesn't already exist.} 
+\begin{itemize}[label={--}]
+    \item The architecture executes a \texttt{GetItems\_V2} lookup: \texttt{\$filter="record\_id eq '<id>'"}
+    \item Only if a record is successfully matched does the system proceed to execute a \texttt{PatchItem\_V2} (Update) operation, mapping the \texttt{medical\_query\_by\_ai} and \texttt{data\_management\_query\_by\_ai} fields.
+    \item Failsafe mechanisms prevent any \texttt{PostItem\_V2} (Insert) executions, ensuring no orphaned records contaminate the clinical dataset.
+\end{itemize}
+
+\newpage
+\section{Component 2: Risk Category Generator Flow}
+\textbf{Purpose:} High-throughput batch processing engine designed to classify unstructured business risk descriptions into standardized AI taxonomy via Databricks and AI Builder.
+
+\subsection{Batch Processing \& Concurrency}
+To handle high data volumes without breaching API limits, the architecture implements dynamic chunking.
+\begin{itemize}[label={--}]
+    \item \textbf{Chunking Expression:} \texttt{@chunk(outputs('Execute\_a\_SQL\_statement')?['body/result/data\_array'], 100)}
+    \item \textbf{Concurrency Control:} The \texttt{Apply\_to\_each\_Batch} operation is configured with parallel execution, allowing up to 20 concurrent threads (\texttt{repetitions: 20}) to process the 100-record chunks simultaneously.
+\end{itemize}
+
+\subsection{Databricks MERGE INTO Strategy}
+After AI processing, the payload is concatenated into a value matrix using \texttt{Select} and \texttt{Join} functions. The final write-back to Databricks utilizes an atomic \texttt{MERGE INTO} statement. Note that it lacks a \texttt{WHEN NOT MATCHED THEN INSERT} clause, directly enforcing the strict "Update-Only" constraint at the database layer.
+
+\begin{lstlisting}[language=SQL, title=Databricks Atomic Update Query]
+MERGE INTO fcranking_encur.pdc_risk_description_with_ai_category AS target
+USING (
+  SELECT * FROM VALUES 
+  @{body('Join')} 
+  AS inner_alias(id, category, type, new_category, new_type) 
+) AS source 
+ON target.ID = source.id
+WHEN MATCHED THEN
+  UPDATE SET 
+    risk_category_AI = source.category,
+    risk_category_type_AI = source.type,
+    risk_category_AI_new = source.new_category,
+    risk_category_type_AI_new = source.new_type
+\end{lstlisting}
+
+\section{Component 3: Power BI Dataset Refresh Orchestrator}
+\textbf{Purpose:} Automates the invalidation and refresh of the downstream Power BI semantic model via the Power BI REST API, utilizing an asynchronous polling pattern.
+
+\subsection{Refresh Trigger Execution}
+The flow invokes a POST request to the Power BI REST API.
+\begin{itemize}[label={--}]
+    \item \textbf{Endpoint:} \texttt{POST v1.0/myorg/groups/<group\_id>/datasets/<dataset\_id>/refreshes}
+    \item \textbf{Retry Logic:} Implements a \texttt{Do until} loop wrapped around the API call. It evaluates \texttt{@or(equals(variables('varStatusCode'), 202), equals(variables('varStatusCode'), 200))}. If a throttling error (e.g., 429) occurs, it waits 5 seconds and retries (up to 60 times/1 hour).
+\end{itemize}
+
+\subsection{Asynchronous Status Polling}
+Because Power BI dataset refreshes are asynchronous (Status 202 Accepted), the orchestrator must poll the server to verify successful completion before returning a status to the triggering Canvas App.
+\begin{enumerate}
+    \item It executes a \texttt{GET} request to the \texttt{/refreshes} endpoint.
+    \item Iterates through the top 60 refresh histories.
+    \item Matches the \texttt{requestId} header from the initial \texttt{POST} response against the historical array.
+    \item Updates \texttt{varDatasetRefreshStatus}. The polling loop terminates when the state transitions away from \texttt{'Unknown'}.
+\end{enumerate}
+
+\newpage
+\section{Medical Review System Topology Diagram}
+The following architecture mapping illustrates the execution sequence and component boundaries for the Core Medical Review Ecosystem.
+
+\vspace{3em}
+\begin{center}
+\begin{tikzpicture}[
+    node distance=2cm and 2cm,
+    proc/.style={rectangle, draw=primary, thick, fill=blue!5, text width=3.5cm, text centered, rounded corners, minimum height=1.2cm, font=\small},
+    db/.style={cylinder, draw=primary, thick, fill=gray!10, shape border rotate=90, aspect=0.25, text width=2.5cm, text centered, minimum height=1.2cm, font=\small},
+    api/.style={diamond, draw=secondary, thick, fill=yellow!10, text width=2cm, text centered, font=\scriptsize},
+    arrow/.style={thick,->,>=stealth, primary},
+    lbl/.style={font=\scriptsize\color{primary}, fill=white, inner sep=2pt}
+]
+
+% App Layer
+\node (app) [proc, text width=6cm] {Medical Review / Bulk Edit UI};
+
+% Flow Layer
+\node (riskflow) [proc, below=2.5cm of app] {Risk Category\\Generator Flow};
+\node (aiflow) [proc, left=1.5cm of riskflow] {Medical Review\\AI Flow};
+\node (pbiflow) [proc, right=1.5cm of riskflow] {Dataset Refresh\\Flow};
+
+% Data & AI Layer
+\node (ai_model) [proc, below=2.5cm of riskflow] {AI Builder\\(Custom Prompt)};
+\node (dbx) [db, left=0.7cm of ai_model] {Databricks\\Warehouse};
+\node (sql) [db, left=0.7cm of dbx] {Azure SQL\\Database};
+\node (pbi_api) [api, below=2.5cm of pbiflow] {Power BI\\REST API};
+
+% Connections App -> Flows
+\draw [arrow] (app) -| node[lbl, pos=0.75] {Trigger} (aiflow);
+\draw [arrow] (app) -- node[lbl] {Trigger} (riskflow);
+\draw [arrow] (app) -| node[lbl, pos=0.75] {Trigger} (pbiflow);
+
+% Connections Flows -> Data/AI
+\draw [arrow] (aiflow) -- node[lbl, near end] {Query} (dbx);
+\draw [arrow] (aiflow) -- node[lbl, pos=0.5] {Predict} (ai_model);
+\draw [arrow] (aiflow) -- node[lbl, left] {Patch} (sql);
+
+\draw [arrow] (riskflow) -- node[lbl] {Batch Predict} (ai_model);
+\draw [arrow] (riskflow) -- node[lbl, pos=0.7] {MERGE} (dbx);
+
+\draw [arrow] (pbiflow) -- node[lbl] {POST / GET} (pbi_api);
+
+\end{tikzpicture}
+\end{center}
+
+\newpage
+\section*{Part 2: Independent Proof of Concept}
+\addcontentsline{toc}{section}{Part 2: Independent Proof of Concept}
+
+\section{AI Foundry Content Understanding}
+\textbf{Context:} This section details an isolated Proof of Concept (POC) focusing on automated financial compliance. It operates entirely independently of the Medical Review AI ecosystem described in Part 1.
+
+\subsection{Objective \& Scope}
+The primary goal of this POC was to automate the cross-referencing of financial invoices against established contractual agreements. The system determines whether invoices were billed in strict accordance with the terms outlined in the governing contracts.
+
+\subsection{Model Training \& Configuration}
+The solution leveraged Azure AI Foundry's Content Understanding capabilities to process unstructured financial and legal documents. Rather than relying purely on pre-trained models, the analyzer was systematically trained to understand the specific contextual taxonomy of the organization's billing structures:
+\begin{itemize}[label={--}]
+    \item \textbf{Training Corpus:} A custom analyzer was trained using a manually labeled dataset consisting of 20 contract documents and 50 corresponding invoices.
+    \item \textbf{Extraction Taxonomy:} Manual annotation established a ground truth for defined metrics, line items, service deliverables, and billing terms.
+\end{itemize}
+
+\subsection{Execution \& Results}
+During execution, the trained analyzer ingests new paired invoices and contracts. It successfully extracts the defined metrics, consistently outputting high-confidence scores. This capability enables programmatic validation to automatically flag billing discrepancies, significantly reducing manual auditing overhead without interfering with core clinical data pipelines.
+
+\end{document}
