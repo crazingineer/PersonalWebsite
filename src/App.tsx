@@ -15,15 +15,51 @@ import {
   persistRegionChoice,
   resolveBrowserGeoIpRegion,
 } from './utils/regionDetection';
+import {
+  ThemeMode,
+  applyDocumentTheme,
+  detectBrowserTheme,
+  persistThemeChoice,
+} from './utils/themeDetection';
+import { useEditorialReveal, useScrollSpy } from './hooks/useScrollSpy';
 import { RegionCode } from './types';
+
+const SCROLL_SPY_SECTIONS = [
+  'overview',
+  'case-studies',
+  'architecture',
+  'experience',
+  'credentials',
+  'contact',
+] as const;
+
+const EditorialReveal: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { ref, isVisible } = useEditorialReveal();
+  return (
+    <div
+      ref={ref}
+      className={`editorial-reveal ${
+        isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-3'
+      }`}
+    >
+      {children}
+    </div>
+  );
+};
 
 export const App: React.FC = () => {
   const [region, setRegion] = useState<RegionCode>(() => detectBrowserRegion());
+  const [theme, setTheme] = useState<ThemeMode>(() => detectBrowserTheme());
   const [resumeModalOpen, setResumeModalOpen] = useState(false);
   const [selectedFlowId, setSelectedFlowId] = useState<string>(ARCHITECTURE_FLOWS[0].id);
   const manualOverrideRef = useRef(false);
 
   const profile = REGIONAL_PROFILES[region];
+  const { activeSection, scrollProgress } = useScrollSpy(SCROLL_SPY_SECTIONS);
+
+  useEffect(() => {
+    applyDocumentTheme(theme);
+  }, [theme]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -54,6 +90,14 @@ export const App: React.FC = () => {
     persistRegionChoice(nextRegion);
   };
 
+  const handleToggleTheme = () => {
+    setTheme((prev) => {
+      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
+      persistThemeChoice(next);
+      return next;
+    });
+  };
+
   const handleExploreCases = () => {
     const el = document.getElementById('case-studies');
     if (el) {
@@ -70,10 +114,14 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] text-[#111827] flex flex-col font-sans">
+    <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#0B0F19] text-[#111827] dark:text-slate-100 flex flex-col font-sans transition-colors">
       <Navbar
         resumeButtonLabel={profile.resumeButtonLabel}
         onOpenResumeModal={() => setResumeModalOpen(true)}
+        activeSection={activeSection}
+        scrollProgress={scrollProgress}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
       />
 
       <main className="flex-grow">
@@ -83,23 +131,32 @@ export const App: React.FC = () => {
           onExploreCases={handleExploreCases}
         />
 
-        <CaseStudiesSection
-          onSelectArchitectureFlow={handleSelectArchitectureFlow}
-        />
+        <EditorialReveal>
+          <CaseStudiesSection
+            onSelectArchitectureFlow={handleSelectArchitectureFlow}
+          />
+        </EditorialReveal>
 
         <ArchitectureExplorer
           selectedFlowId={selectedFlowId}
           onFlowChange={setSelectedFlowId}
+          isDark={theme === 'dark'}
         />
 
-        <ExperienceSection profile={profile} />
+        <EditorialReveal>
+          <ExperienceSection profile={profile} />
+        </EditorialReveal>
 
-        <CredentialsSection profile={profile} />
+        <EditorialReveal>
+          <CredentialsSection profile={profile} />
+        </EditorialReveal>
 
-        <ContactSection
-          profile={profile}
-          onOpenResumeModal={() => setResumeModalOpen(true)}
-        />
+        <EditorialReveal>
+          <ContactSection
+            profile={profile}
+            onOpenResumeModal={() => setResumeModalOpen(true)}
+          />
+        </EditorialReveal>
       </main>
 
       <Footer

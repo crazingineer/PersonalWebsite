@@ -1,16 +1,28 @@
 export type RegionCode = 'CA' | 'IN';
 
+export type RoleLens = 'all' | 'architect' | 'developer' | 'data-ai';
+
+export type ConcreteRoleLens = Exclude<RoleLens, 'all'>;
+
 export interface ImpactMetric {
   value: string;
   label: string;
   context: string;
 }
 
+export type OrganizationBrandKey = 'kpi-partners' | 'wilfrid-laurier' | 'accenture';
+
+export type InstitutionBrandKey = 'wilfrid-laurier' | 'sppu';
+
+export type CertTier = 'expert' | 'associate' | 'fundamentals';
+
 export interface Certification {
   code: string;
   name: string;
-  category: 'Architect' | 'Developer' | 'Cloud' | 'AI' | 'Fundamentals';
+  category: 'Architect' | 'Developer' | 'Cloud' | 'Data' | 'AI' | 'Fundamentals';
+  tier: CertTier;
   focus: string;
+  roleLenses: ConcreteRoleLens[];
 }
 
 export interface CaseStudy {
@@ -19,6 +31,7 @@ export interface CaseStudy {
   domainLabel: string;
   title: string;
   organization: string;
+  brandKey: OrganizationBrandKey;
   role: string;
   period: string;
   summary: string;
@@ -34,12 +47,14 @@ export interface CaseStudy {
     tradeoff: string;
   };
   stack: string[];
+  roleLenses: ConcreteRoleLens[];
   architectureFlowId?: string;
 }
 
 export interface ExperienceItem {
   id: string;
   company: string;
+  brandKey: OrganizationBrandKey;
   role: string;
   location?: string;
   period: string;
@@ -52,6 +67,8 @@ export interface ExperienceItem {
 export interface EducationItem {
   degree: string;
   institution: string;
+  institutionKey: InstitutionBrandKey;
+  campusImageAlt: string;
   location?: string;
   period: string;
   focus: string;
@@ -72,6 +89,7 @@ export interface SkillGroup {
   category: string;
   description: string;
   items: string[];
+  roleLenses: ConcreteRoleLens[];
 }
 
 export interface RegionalProfile {
@@ -109,13 +127,36 @@ export interface RegionalProfile {
   footerLocation: string;
 }
 
+export type BlueprintVisualMode =
+  | 'ingest'
+  | 'split'
+  | 'ai-eval'
+  | 'gate-block'
+  | 'retry-loop'
+  | 'freshness-gate'
+  | 'gateway-handoff'
+  | 'wave-sequence'
+  | 'recovery-loop'
+  | 'parallel-fanout'
+  | 'atomic-merge'
+  | 'finops-scale'
+  | 'corpus-train'
+  | 'audit-compare';
+
 export interface ArchitectureStep {
   id: string;
   layer: 'Data' | 'Orchestration' | 'AI' | 'Interface' | 'Governance';
   component: string;
+  shortNodeLabel: string;
+  storyTitle: string;
   action: string;
-  detail: string;
+  narrative: string;
+  businessImpact: string;
   output: string;
+  safeguardLabel?: string;
+  branchNote?: string;
+  visualMode: BlueprintVisualMode;
+  technicalArtifactLabel?: string;
   technicalArtifact?: string;
 }
 
@@ -123,9 +164,11 @@ export interface ArchitectureFlow {
   id: string;
   shortTitle: string;
   title: string;
+  diagramSubtitle: string;
   context: string;
   outcome: string;
   constraintTitle: string;
   constraintDetail: string;
+  roleLenses: ConcreteRoleLens[];
   steps: ArchitectureStep[];
 }
